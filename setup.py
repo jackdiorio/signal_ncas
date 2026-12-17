@@ -13,15 +13,13 @@ One time step of the model
   1. Every message (sender -> receiver) rolls its own die and is removed
      with probability 1 - (the sender's signal).
   2. Every cell is picked to update with probability update_prob.
-  3. Every updating cell feeds M its own state, concatenated with three
-     averages over the messages that survived (all without the signal
-     channel): the plain average of the senders' states, the average
-     weighted by "the sender is to my right (+1) / left (-1)", and the
-     average weighted by "the sender is below me (+1) / above me (-1)".
-     The last two tell the cell which way its neighbours lie, as the
-     Sobel filters do in Growing NCAs. M returns a change that is added to
-     the cell's state. The signal is changed in logit space, so that it
-     stays in [0, 1].
+  3. Every updating cell feeds M its own state, concatenated with the
+     average state of the senders whose messages survived (without the
+     signal channel). A cell cannot tell which way a neighbour lies, so
+     orientation comes from the seed: three points of different colours
+     that do not lie on a line. M returns a change that is added to the
+     cell's state. The signal is changed in logit space, so that it stays
+     in [0, 1].
   4. Only the updating cells take the new state. The others keep theirs,
      signal included, so their outgoing edges keep their old probability.
 
@@ -39,7 +37,6 @@ import matplotlib
 matplotlib.use("Agg")  # no window, figures are only saved
 import matplotlib.pyplot as plt
 import networkx as nx
-import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -70,9 +67,6 @@ class Graph:
     Every edge becomes two messages, one each way.
 
       src, dst  per message: index of the sending / receiving node
-      weights   per message: (1, right, below). `right` is +1 if the sender
-                is to the right of the receiver, -1 if to the left, 0 if in
-                the same column; `below` is the same for down / up.
     """
 
     def __init__(self, nx_graph, grid, device):
@@ -80,18 +74,13 @@ class Graph:
         self.device = device
         self.nodes = sorted(nx_graph.nodes)  # row-major, so reshape works
         self.index = {node: k for k, node in enumerate(self.nodes)}
-        src, dst, weights = [], [], []
+        src, dst = [], []
         for u, v in nx_graph.edges:
             for sender, receiver in ((u, v), (v, u)):
                 src.append(self.index[sender])
                 dst.append(self.index[receiver])
-                below = wrap(sender[0] - receiver[0], grid)
-                right = wrap(sender[1] - receiver[1], grid)
-                weights.append([1.0, np.sign(right), np.sign(below)])
         self.src = torch.tensor(src, device=device)
         self.dst = torch.tensor(dst, device=device)
-        self.weights = torch.tensor(weights, dtype=torch.float32,
-                                    device=device)
         self.num_nodes = len(self.nodes)
 
 
@@ -101,7 +90,7 @@ class Graph:
 
 def make_smiley(graph):
     """The binary smiley as (nodes, 1): 1 = face, 0 = background. It is
-    centred on the cell (grid // 2, grid // 2), the cell the seed grows from."""
+    centred on the cell (grid // 2, grid // 2), like the seed points."""
     grid = graph.grid
     y, x = torch.meshgrid(torch.arange(grid), torch.arange(grid),
                           indexing="ij")
@@ -157,17 +146,27 @@ def load_target(graph, name, image_path, background):
     raise ValueError(f"target name must be 'smiley' or 'image', not {name!r}")
 
 
-def make_seed(graph, channels, signal, batch):
-    """The starting state, shape (batch, nodes, channels): the middle cell
-    is all ones, every other cell is zero, and every cell has the signal
-    `signal` (so edges start with that survival probability).
+def make_seed(graph, channels, signal, points, batch):
+    """The starting state, shape (batch, nodes, channels): every cell is
+    zero except the seed points, and every cell has the signal `signal` (so
+    edges start with that survival probability).
+
+      points  a list of ((row offset, column offset), (red, green, blue)).
+              The offsets are counted from the middle cell. A seed cell has
+              its colour in the first three channels and 1 in its other
+              channels. The colours let the cells tell the points apart.
 
     Keep `signal` a little below 1: at exactly 1 the sigmoid is flat, so
     the signal could not learn to drop."""
     middle = graph.grid // 2
     state = torch.zeros(batch, graph.num_nodes, channels,
                         device=graph.device)
-    state[:, graph.index[(middle, middle)], :-1] = 1.0
+
+    for (row_offset, col_offset), colour in points:
+        cell = graph.index[(middle + row_offset, middle + col_offset)]
+        state[:, cell, :-1] = 1.0
+        state[:, cell, :3] = torch.tensor(colour, device=graph.device)
+
     state[:, :, -1] = signal
     return state
 
@@ -177,7 +176,7 @@ def make_seed(graph, channels, signal, batch):
 # ----------------------------------------------------------------------
 
 class SignalNCA(nn.Module):
-    """M: (own state, three averages of the surviving messages) -> change
+    """M: (own state, average of the surviving messages) -> change
     in state. M never sees the signals of the edges, only the states that
     arrive.
 
@@ -190,9 +189,9 @@ class SignalNCA(nn.Module):
     def __init__(self, channels, hidden, update_prob):
         super().__init__()
         self.update_prob = update_prob
-        # Input: own state (channels) + 3 averages (channels - 1 each).
+        # Input: own state (channels) + neighbour average (channels - 1).
         self.M = nn.Sequential(
-            nn.Linear(4 * channels - 3, hidden), nn.LeakyReLU(0.1),
+            nn.Linear(2 * channels - 1, hidden), nn.LeakyReLU(0.1),
             nn.Linear(hidden, hidden), nn.LeakyReLU(0.1),
             nn.Linear(hidden, channels),
         )
@@ -202,19 +201,22 @@ class SignalNCA(nn.Module):
         nn.init.zeros_(self.M[4].bias)
 
     def perceive(self, graph, state, keep):
-        """Own state, then the plain / right-weighted / below-weighted
-        average state (without the signal channel) of the messages that
-        survived. A cell with none gets zeros."""
+        """Each cell's own state, then the average state (without the signal
+        channel) of the neighbours whose messages survived. A cell that
+        receives nothing gets zeros."""
         batch, nodes, channels = state.shape
+
+        # What each sender says, zeroed if its message was removed
         sent = state[:, graph.src, :-1] * keep[..., None]     # (B, M, C-1)
-        sent = sent[:, :, None, :] * graph.weights[:, :, None]  # (B, M, 3, C-1)
-        total = torch.zeros(batch, nodes, 3, channels - 1,
-                            device=graph.device)
+
+        # Add up the messages arriving at each cell, and count them
+        total = torch.zeros(batch, nodes, channels - 1, device=graph.device)
         total = total.index_add(1, graph.dst, sent)
         count = torch.zeros(batch, nodes, device=graph.device)
         count = count.index_add(1, graph.dst, keep)
-        average = total / count.clamp(min=1)[:, :, None, None]
-        return torch.cat([state, average.flatten(2)], dim=-1)
+
+        average = total / count.clamp(min=1)[..., None]
+        return torch.cat([state, average], dim=-1)
 
     def step(self, graph, state):
         """One time step. Returns (state, used, possible), where used /

@@ -40,6 +40,13 @@ CHANNELS = 16
 HIDDEN = 128
 UPDATE_PROB = 0.5
 SEED_SIGNAL = 0.98
+# The three seed points: ((row, column) offset from the middle cell, colour).
+# They must not lie on a line, and their colours must differ.
+SEED_POINTS = [
+    ((-3, 0), (1.0, 0.0, 0.0)),  # top: red
+    ((2, -3), (0.0, 1.0, 0.0)),  # lower left: green
+    ((2, 3), (0.0, 0.0, 1.0)),  # lower right: blue
+]
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 # ----------------------------------------------------------------------
@@ -57,7 +64,8 @@ START_SPEED = 30  # time steps per second (the page has a slider)
 GRAPH = setup.Graph(setup.make_lattice(GRID), GRID, DEVICE)
 TARGET = setup.load_target(GRAPH, TARGET_NAME, IMAGE_PATH, BACKGROUND)
 GRADED = TARGET.shape[-1]  # picture channels: 3 for colour, 1 for the smiley
-MAKE_SEED = partial(setup.make_seed, GRAPH, CHANNELS, SEED_SIGNAL)
+MAKE_SEED = partial(setup.make_seed, GRAPH, CHANNELS, SEED_SIGNAL,
+                    SEED_POINTS)
 
 MODEL = setup.SignalNCA(CHANNELS, HIDDEN, UPDATE_PROB).to(DEVICE)
 MODEL.load_state_dict(

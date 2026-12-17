@@ -30,6 +30,13 @@ CHANNELS = 16
 HIDDEN = 128
 UPDATE_PROB = 0.5
 SEED_SIGNAL = 0.98
+# The three seed points: ((row, column) offset from the middle cell, colour).
+# They must not lie on a line, and their colours must differ.
+SEED_POINTS = [
+    ((-3, 0), (1.0, 0.0, 0.0)),  # top: red
+    ((2, -3), (0.0, 1.0, 0.0)),  # lower left: green
+    ((2, 3), (0.0, 0.0, 1.0)),  # lower right: blue
+]
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 # ----------------------------------------------------------------------
@@ -49,7 +56,8 @@ REGEN_STEPS = (8, 16, 32, 64, 96)  # regeneration: steps after damage shown
 
 GRAPH = setup.Graph(setup.make_lattice(GRID), GRID, DEVICE)
 TARGET = setup.load_target(GRAPH, TARGET_NAME, IMAGE_PATH, BACKGROUND)
-MAKE_SEED = partial(setup.make_seed, GRAPH, CHANNELS, SEED_SIGNAL)
+MAKE_SEED = partial(setup.make_seed, GRAPH, CHANNELS, SEED_SIGNAL,
+                    SEED_POINTS)
 
 MODEL = setup.SignalNCA(CHANNELS, HIDDEN, UPDATE_PROB).to(DEVICE)
 MODEL.load_state_dict(
