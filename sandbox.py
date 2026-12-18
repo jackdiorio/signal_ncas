@@ -68,6 +68,10 @@ TRAINING = dict(
     iterations=12000,  # gradient updates
     batch=8,  # rollouts per iteration
     pool_size=1024,  # states kept between iterations
+    # Each batch has its seed_count worst states swapped for a fresh seed.
+    # If you change batch, change pool_size, seed_count and damage_count in
+    # proportion: batch 8 -> 32 goes with 1024 -> 4096, 1 -> 4 and 3 -> 12.
+    seed_count=1,
     min_steps=64,  # each rollout runs between min_steps and max_steps
     max_steps=96,
     learning_rate=2e-3,  # Adam, cosine schedule down to 0

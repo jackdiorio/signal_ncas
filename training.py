@@ -7,8 +7,8 @@ HOW IT IS USED
     dictionaries below come from the settings in sandbox.py, and the best
     weights are saved into the run folder as model.pt while training goes on.
 
-    training    iterations, batch, pool_size, min_steps, max_steps,
-                learning_rate, message_weight, ramp_iterations,
+    training    iterations, batch, pool_size, seed_count, min_steps,
+                max_steps, learning_rate, message_weight, ramp_iterations,
                 damage_count, damage_radius, damage_start, regen_weight
     validation  every, steps, batch, seed, regen_radius, regen_steps
 """
@@ -28,6 +28,11 @@ def train(graph, model, target, make_seed, training, validation, checkpoint):
     The ramp grows from 0 to 1 over training["ramp_iterations"], so the
     picture is learned first.
 
+    Seeds: in every batch the training["seed_count"] states with the worst
+    picture are swapped for a fresh seed, so the model keeps practising
+    growth from the start and does not forget it. Keep seed_count in step
+    with batch (for example 1 in 8, or 4 in 32).
+
     Damage: from iteration training["damage_start"] on, a disc is wiped out
     of the training["damage_count"] most finished states of every batch
     (see setup.damage), and the model has to heal them. They go back into
@@ -38,6 +43,9 @@ def train(graph, model, target, make_seed, training, validation, checkpoint):
     they are saved to `checkpoint`. Set regen_weight to 0 to pick on the
     plain validation loss. Returns the history {iteration, loss,
     regen_loss, share}."""
+    if training["seed_count"] > training["batch"]:
+        raise ValueError(f"seed_count ({training['seed_count']}) cannot be "
+                         f"more than batch ({training['batch']})")
     weight = training["message_weight"]
     optimizer = torch.optim.Adam(model.parameters(),
                                  lr=training["learning_rate"])
@@ -48,11 +56,13 @@ def train(graph, model, target, make_seed, training, validation, checkpoint):
     best_value, best_weights = float("inf"), None
 
     for it in range(training["iterations"]):
-        # 1. A batch from the pool; its worst state is swapped for a seed.
+        # 1. A batch from the pool; its worst states are swapped for seeds.
         pick = torch.randperm(training["pool_size"],
                               device=graph.device)[:training["batch"]]
         state = pool[pick].clone()
-        state[picture_loss(state, target).argmax()] = make_seed(1)[0]
+        worst = picture_loss(state, target).argsort(descending=True)[
+            :training["seed_count"]]
+        state[worst] = make_seed(len(worst))
 
         # 1b. Damage the most finished states of the batch.
         if it >= training["damage_start"] and training["damage_count"] > 0:
