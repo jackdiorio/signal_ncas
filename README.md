@@ -17,4 +17,5 @@ For explanation and demonstration, visit jackdiorio.com/research/signal-nca
 - `training.py` is the training loop
 - `runs.py` is a utility to be called by an experiment file
 - `plots.py` is a utility files which holds all plotting code
+- `infotheory.py` holds PID and Phi-ID information theory math. Used by some experiments
 - `lizard-target.png` is a target RGB image. To train the NCA on a different image, put it next to `sandbox.py` and edit the settings within `sandbox.py`
