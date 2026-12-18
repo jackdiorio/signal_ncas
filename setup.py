@@ -222,8 +222,9 @@ class SignalNCA(nn.Module):
         average = total / count.clamp(min=1)[..., None]
 
         # Laplacian: how the neighbours differ from this cell
-        has_messages = (count > 0)[..., None]
-        difference = (average - state[..., :-1]) * has_messages
+        #has_messages = (count > 0)[..., None]
+        #difference = (average - state[..., :-1]) * has_messages
+        difference = average - state[..., :-1]
 
         return torch.cat([state, difference], dim=-1)
 
