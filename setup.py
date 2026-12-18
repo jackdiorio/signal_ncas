@@ -216,7 +216,11 @@ class SignalNCA(nn.Module):
         count = count.index_add(1, graph.dst, keep)
 
         average = total / count.clamp(min=1)[..., None]
-        return torch.cat([state, average], dim=-1)
+
+        has_messages = (count > 0)[..., None]
+        difference = (average - state[..., :-1]) * has_messages
+
+        return torch.cat([state, difference], dim=-1)
 
     def step(self, graph, state):
         """One time step. Returns (state, used, possible), where used /

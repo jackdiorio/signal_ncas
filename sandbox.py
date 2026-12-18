@@ -51,7 +51,7 @@ SEED_POINTS = [
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 TRAINING = dict(
-    iterations=8000,  # gradient updates
+    iterations=12000,  # gradient updates
     batch=8,  # rollouts per iteration
     pool_size=1024,  # states kept between iterations
     min_steps=64,  # each rollout runs between min_steps and max_steps
