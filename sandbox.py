@@ -1,32 +1,47 @@
 """
-sandbox.py -- set every parameter here, then run
+sandbox.py -- STEP 1 of the workflow: choose the settings, then train.
 
-    python -u sandbox.py
+HOW IT IS USED
+    Edit the settings below, then run
 
-The graph, target and model are built, trained and plotted.
+        python -u sandbox.py
 
-    setup.py     the model, the graph, the target, validation, figures
+    This is the only file you run to train, and the only place where settings
+    are chosen. It builds the graph, target and model, trains the model, and
+    saves everything in a new folder named after the time training started:
+
+        models/<YYYY-MM-DD_HH-MM-SS>/
+            params.json  model.pt  target.png
+            training.png  snapshots.png  regeneration.png
+
+    Nothing is ever overwritten: every run gets its own folder.
+
+WHAT TO DO NEXT (STEP 2)
+    Run a script from experiments/ on that folder, for example
+
+        python experiments/demo.py models/<YYYY-MM-DD_HH-MM-SS>
+
+    Those scripts read params.json, so they need no settings of their own.
+
+THE OTHER FILES (none of them is run directly)
+    runs.py      makes and reopens the run folders
+    setup.py     the graph, target, seed, model and loss
     training.py  the training loop
-
-Output goes to signal_nca_out/: model.pt, training.png, snapshots.png,
-regeneration.png.
+    plots.py     the figures
 """
-
-from functools import partial
-from pathlib import Path
 
 import numpy as np
 import torch
 
-import setup
+import plots
+import runs
 import training as tr
 
 # ----------------------------------------------------------------------
-# Parameters
+# Settings
 # ----------------------------------------------------------------------
 
-ROOT = Path(__file__).resolve().parent
-OUT = ROOT / "signal_nca_out"
+ROOT = runs.ROOT
 
 # Target: "image" is an RGB picture read from IMAGE_PATH (graded on channels
 # 0, 1, 2), e.g. a 128 x 128 emoji png. Transparent pixels become
@@ -48,7 +63,6 @@ SEED_POINTS = [
     ((2, -3), (0.0, 1.0, 0.0)),  # lower left: green
     ((2, 3), (0.0, 0.0, 1.0)),  # lower right: blue
 ]
-DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 TRAINING = dict(
     iterations=12000,  # gradient updates
@@ -83,45 +97,61 @@ SNAPSHOT_STEPS = (0, 8, 16, 32, 64, 127)  # steps shown in snapshots.png
 REGEN_STEPS = (8, 16, 32, 64, 96)  # steps after damage shown in regeneration.png
 RANDOM_SEED = 0
 
+# Where to compute. This is not saved with the run, so a model trained on a
+# GPU can be opened on a CPU later.
+DEVICE = runs.default_device()
+
 # ----------------------------------------------------------------------
-# Set up
+# Set up: everything above goes into params.json, then the run is started
 # ----------------------------------------------------------------------
 
-OUT.mkdir(exist_ok=True)
+PARAMS = dict(
+    target=dict(name=TARGET_NAME, background=BACKGROUND),
+    graph=dict(grid=GRID),
+    model=dict(channels=CHANNELS, hidden=HIDDEN, update_prob=UPDATE_PROB),
+    seed=dict(signal=SEED_SIGNAL, points=SEED_POINTS),
+    training=TRAINING,
+    validation=VALIDATION,
+    figures=dict(snapshot_steps=SNAPSHOT_STEPS, regen_steps=REGEN_STEPS),
+    random_seed=RANDOM_SEED,
+)
+
+# Fix the randomness before the model is built, so its starting weights are
+# the same every time RANDOM_SEED is the same.
 torch.manual_seed(RANDOM_SEED)
 np.random.seed(RANDOM_SEED)
 
-GRAPH = setup.Graph(setup.make_lattice(GRID), GRID, DEVICE)
-TARGET = setup.load_target(GRAPH, TARGET_NAME, IMAGE_PATH, BACKGROUND)
-MAKE_SEED = partial(setup.make_seed, GRAPH, CHANNELS, SEED_SIGNAL,
-                    SEED_POINTS)  # call with (batch)
-MODEL = setup.SignalNCA(CHANNELS, HIDDEN, UPDATE_PROB).to(DEVICE)
+RUN = runs.start_run(PARAMS, IMAGE_PATH, DEVICE)
 
-# The picture channels come first and the signal is last.
-if CHANNELS < TARGET.shape[-1] + 1:
-    raise ValueError(f"CHANNELS = {CHANNELS}, but the {TARGET_NAME} target "
-                     f"needs {TARGET.shape[-1]} picture channels and one "
-                     "signal channel")
-
-print(f"device {DEVICE}: {GRAPH.num_nodes} cells, "
-      f"{len(GRAPH.src)} messages", flush=True)
+print(f"run folder {RUN.folder}")
+print(f"device {DEVICE}: {RUN.graph.num_nodes} cells, "
+      f"{len(RUN.graph.src)} messages", flush=True)
 
 # ----------------------------------------------------------------------
-# Train
+# Train (the best weights are saved into the run folder as model.pt)
 # ----------------------------------------------------------------------
 
-HISTORY = tr.train(GRAPH, MODEL, TARGET, MAKE_SEED, TRAINING, VALIDATION,
-                   OUT / "model.pt")
+# The settings are read back from the run, not from the names above, so what
+# is trained is exactly what params.json says.
+HISTORY = tr.train(RUN.graph, RUN.model, RUN.target, RUN.make_seed,
+                   RUN.params["training"], RUN.params["validation"],
+                   RUN.folder / runs.MODEL_FILE)
 
 # ----------------------------------------------------------------------
 # Figures
 # ----------------------------------------------------------------------
 
-setup.plot_history(HISTORY, OUT / "training.png")
-setup.plot_snapshots(GRAPH, MODEL, TARGET, MAKE_SEED, SNAPSHOT_STEPS,
-                     VALIDATION["seed"], OUT / "snapshots.png")
-setup.plot_regeneration(GRAPH, MODEL, TARGET, MAKE_SEED, VALIDATION["steps"],
-                        VALIDATION["regen_radius"], REGEN_STEPS,
-                        VALIDATION["seed"], OUT / "regeneration.png")
+validation = RUN.params["validation"]
+figures = RUN.params["figures"]
 
-print(f"Done. Output in {OUT}")
+plots.plot_history(HISTORY, RUN.folder / "training.png")
+plots.plot_snapshots(RUN.graph, RUN.model, RUN.target, RUN.make_seed,
+                     figures["snapshot_steps"], validation["seed"],
+                     RUN.folder / "snapshots.png")
+plots.plot_regeneration(RUN.graph, RUN.model, RUN.target, RUN.make_seed,
+                        validation["steps"], validation["regen_radius"],
+                        figures["regen_steps"], validation["seed"],
+                        RUN.folder / "regeneration.png")
+
+print(f"Done. Run saved in {RUN.folder}")
+print(f"Next: python experiments/demo.py {RUN.folder}")

@@ -1,75 +1,56 @@
 """
-demo.py -- watch a trained signal NCA grow, and hurt it. Like the demo of
-Growing NCAs, but the model runs here in Python and the browser only shows
-the pictures.
+demo.py -- EXPERIMENT: watch a trained signal NCA grow, and hurt it.
 
-    pip install flask
-    python demo.py          then open http://127.0.0.1:5000
+HOW IT IS USED
+    STEP 2 of the workflow, after sandbox.py has trained a model. Pass the
+    run folder it made:
 
-Two frames are shown: the picture the cells draw (left) and the signal of
-every cell (right; white = its messages get through, dark = they are
-removed). Click or drag on either frame to wipe a disc out of the cells, the
-same damage the model was trained with, and watch how it responds.
+        pip install flask
+        python experiments/demo.py models/<YYYY-MM-DD_HH-MM-SS>
+        then open http://127.0.0.1:5000
 
-The settings in the first block must match the ones the model was trained
-with in sandbox.py.
+    The settings come from the run's params.json, so there is nothing to
+    copy from sandbox.py. Options: --port, --speed.
+
+Like the demo of Growing NCAs, but the model runs here in Python and the
+browser only shows the pictures. Two frames are shown: the picture the cells
+draw (left) and the signal of every cell (right; white = its messages get
+through, dark = they are removed). Click or drag on either frame to wipe a
+disc out of the cells, the same damage the model was trained with, and watch
+how it responds.
 """
 
 import base64
+import sys
 import threading
 import time
-from functools import partial
 from pathlib import Path
 
 import numpy as np
 import torch
 from flask import Flask, jsonify, request
 
+# The shared code (setup.py, runs.py) is one folder up from here.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import runs
 import setup
 
 # ----------------------------------------------------------------------
-# Copy these from sandbox.py
+# The command line, and the model it points to
 # ----------------------------------------------------------------------
 
-ROOT = Path(__file__).resolve().parent
-TARGET_NAME = "image"
-IMAGE_PATH = ROOT / "lizard-target.png"
-BACKGROUND = (1.0, 1.0, 1.0)
-GRID = 32
-CHANNELS = 16
-HIDDEN = 128
-UPDATE_PROB = 0.5
-SEED_SIGNAL = 0.98
-# The three seed points: ((row, column) offset from the middle cell, colour).
-# They must not lie on a line, and their colours must differ.
-SEED_POINTS = [
-    ((-3, 0), (1.0, 0.0, 0.0)),  # top: red
-    ((2, -3), (0.0, 1.0, 0.0)),  # lower left: green
-    ((2, 3), (0.0, 0.0, 1.0)),  # lower right: blue
-]
-DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+PARSER = runs.argument_parser("Watch a trained signal NCA grow, and hurt it.")
+PARSER.add_argument("--port", type=int, default=5000)
+PARSER.add_argument("--speed", type=int, default=30,
+                    help="time steps per second to start at (the page has "
+                         "a slider)")
+ARGS = PARSER.parse_args()
 
-# ----------------------------------------------------------------------
-# What to run
-# ----------------------------------------------------------------------
-
-CHECKPOINT = ROOT / "signal_nca_out" / "model.pt"
-PORT = 5000
-START_SPEED = 30  # time steps per second (the page has a slider)
-
-# ----------------------------------------------------------------------
-# The model, and the state it is running
-# ----------------------------------------------------------------------
-
-GRAPH = setup.Graph(setup.make_lattice(GRID), GRID, DEVICE)
-TARGET = setup.load_target(GRAPH, TARGET_NAME, IMAGE_PATH, BACKGROUND)
-GRADED = TARGET.shape[-1]  # picture channels: 3 for colour, 1 for the smiley
-MAKE_SEED = partial(setup.make_seed, GRAPH, CHANNELS, SEED_SIGNAL,
-                    SEED_POINTS)
-
-MODEL = setup.SignalNCA(CHANNELS, HIDDEN, UPDATE_PROB).to(DEVICE)
-MODEL.load_state_dict(
-    torch.load(CHECKPOINT, map_location=DEVICE, weights_only=True))
+RUN = runs.load_run(ARGS.run)
+GRAPH, TARGET, MODEL = RUN.graph, RUN.target, RUN.model
+GRID = RUN.params["graph"]["grid"]
+GRADED = RUN.graded  # picture channels: 3 for colour, 1 for the smiley
+MAKE_SEED = RUN.make_seed
 
 # The signal frame runs from dark blue (0) to white (1), like the figures.
 SIGNAL_DARK = np.array([8, 48, 107], dtype=np.float32)
@@ -85,7 +66,7 @@ class Simulation:
     def __init__(self):
         self.lock = threading.Lock()
         self.running = True
-        self.speed = START_SPEED
+        self.speed = ARGS.speed
         self.reset()
 
     @torch.no_grad()
@@ -294,7 +275,7 @@ app = Flask(__name__)
 
 @app.route("/")
 def page():
-    return PAGE.replace("__SPEED__", str(START_SPEED))
+    return PAGE.replace("__SPEED__", str(ARGS.speed))
 
 
 @app.route("/frame")
@@ -323,5 +304,5 @@ def control():
 
 if __name__ == "__main__":
     threading.Thread(target=SIM.run_forever, daemon=True).start()
-    print(f"open http://127.0.0.1:{PORT}")
-    app.run(host="127.0.0.1", port=PORT, threaded=True, use_reloader=False)
+    print(f"open http://127.0.0.1:{ARGS.port}")
+    app.run(host="127.0.0.1", port=ARGS.port, threaded=True, use_reloader=False)

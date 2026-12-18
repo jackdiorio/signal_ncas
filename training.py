@@ -1,7 +1,11 @@
 """
-training.py -- the training loop. No parameter values are set here: the
-sandbox script passes in every setting, the training ones as the dictionaries
-`training` and `validation`:
+training.py -- the training loop.
+
+HOW IT IS USED
+    Never run directly. sandbox.py calls train() once, right after it has
+    started a run (see runs.py). No setting is chosen here: the two
+    dictionaries below come from the settings in sandbox.py, and the best
+    weights are saved into the run folder as model.pt while training goes on.
 
     training    iterations, batch, pool_size, min_steps, max_steps,
                 learning_rate, message_weight, ramp_iterations,
