@@ -13,13 +13,14 @@ One time step of the model
   1. Every message (sender -> receiver) rolls its own die and is removed
      with probability 1 - (the sender's signal).
   2. Every cell is picked to update with probability update_prob.
-  3. Every updating cell feeds M its own state, concatenated with the
-     average state of the senders whose messages survived (without the
-     signal channel). A cell cannot tell which way a neighbour lies, so
-     orientation comes from the seed: three points of different colours
-     that do not lie on a line. M returns a change that is added to the
-     cell's state. The signal is changed in logit space, so that it stays
-     in [0, 1].
+  3. Every updating cell feeds M its own state, concatenated with a
+     Laplacian: the average state of the senders whose messages survived,
+     minus the cell's own state (both without the signal channel). The
+     Laplacian is zero if no message arrived. A cell cannot tell which way
+     a neighbour lies, so orientation comes from the seed: three points of
+     different colours that do not lie on a line. M returns a change that
+     is added to the cell's state. The signal is changed in logit space,
+     so that it stays in [0, 1].
   4. Only the updating cells take the new state. The others keep theirs,
      signal included, so their outgoing edges keep their old probability.
 
@@ -176,7 +177,7 @@ def make_seed(graph, channels, signal, points, batch):
 # ----------------------------------------------------------------------
 
 class SignalNCA(nn.Module):
-    """M: (own state, average of the surviving messages) -> change
+    """M: (own state, Laplacian of the surviving messages) -> change
     in state. M never sees the signals of the edges, only the states that
     arrive.
 
@@ -189,7 +190,7 @@ class SignalNCA(nn.Module):
     def __init__(self, channels, hidden, update_prob):
         super().__init__()
         self.update_prob = update_prob
-        # Input: own state (channels) + neighbour average (channels - 1).
+        # Input: own state (channels) + Laplacian (channels - 1).
         self.M = nn.Sequential(
             nn.Linear(2 * channels - 1, hidden), nn.LeakyReLU(0.1),
             nn.Linear(hidden, hidden), nn.LeakyReLU(0.1),
@@ -201,9 +202,10 @@ class SignalNCA(nn.Module):
         nn.init.zeros_(self.M[4].bias)
 
     def perceive(self, graph, state, keep):
-        """Each cell's own state, then the average state (without the signal
-        channel) of the neighbours whose messages survived. A cell that
-        receives nothing gets zeros."""
+        """Each cell's own state, then the Laplacian: the average state
+        (without the signal channel) of the neighbours whose messages
+        survived, minus the cell's own state (also without its signal). A
+        cell that receives nothing gets zeros, not minus its own state."""
         batch, nodes, channels = state.shape
 
         # What each sender says, zeroed if its message was removed
@@ -217,6 +219,7 @@ class SignalNCA(nn.Module):
 
         average = total / count.clamp(min=1)[..., None]
 
+        # Laplacian: how the neighbours differ from this cell
         has_messages = (count > 0)[..., None]
         difference = (average - state[..., :-1]) * has_messages
 
