@@ -48,7 +48,7 @@ GRID = 32  # nodes sit at the GRID x GRID integer positions (i, j)
 CHANNELS = 16  # state values per cell: picture first, signal last
 HIDDEN = 128  # neurons in each of M's two hidden layers
 UPDATE_PROB = 0.5  # chance that a cell updates at a given step
-SEED_SIGNAL = 0.98  # starting signal of every cell: edges start 98% present
+SEED_SIGNAL = 0.02  # starting signal of every cell: edges start 98% present
 # The three seed points: ((row, column) offset from the middle cell, colour).
 # They must not lie on a line, and their colours must differ.
 SEED_POINTS = [

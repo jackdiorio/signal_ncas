@@ -9,12 +9,12 @@ Every cell has a state of `channels` numbers:
     first 1 or 3   the picture (grey / smiley, or red, green, blue), graded
                    against the target
     last           the signal in [0, 1]: the probability that the cell's
-                   outgoing messages survive
+                   outgoing messages are removed (0 = open, 1 = silent)
     the rest       free memory for the cells
 
 One time step of the model
   1. Every message (sender -> receiver) rolls its own die and is removed
-     with probability 1 - (the sender's signal).
+     with probability equal to the sender's signal.
   2. Every cell is picked to update with probability update_prob.
   3. Every updating cell feeds M its own state, concatenated with a
      Laplacian: the average state of the senders whose messages survived,
@@ -92,8 +92,8 @@ class SignalNCA(nn.Module):
         possible are the delivered messages / the messages that would have
         been delivered with every edge alive, both counted for updating
         receivers only."""
-        # 1. one die per message: it survives with its sender's signal.
-        prob = state[:, graph.src, -1]                             # (B, M)
+        # 1. one die per message: it is removed with its sender's signal.
+        prob = 1 - state[:, graph.src, -1]      # chance to arrive (B, M)
         hard = (torch.rand_like(prob) < prob).float()
         keep = hard + (prob - prob.detach())  # forward: 0/1, backward: d/dp
 

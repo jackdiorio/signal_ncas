@@ -15,7 +15,7 @@ HOW IT IS USED
 Like the demo of Growing NCAs, but the model runs here in Python and the
 browser only shows the pictures. Two frames are shown: the picture the cells
 draw (left) and the signal of every cell (right; white = its messages get
-through, dark = they are removed). Click or drag on either frame to wipe a
+through, dark = they are removed; 0 = open, 1 = silent). Click or drag on either frame to wipe a
 disc out of the cells, the same damage the model was trained with, and watch
 how it responds.
 """
@@ -53,7 +53,7 @@ GRID = RUN.params["graph"]["grid"]
 GRADED = RUN.graded  # picture channels: 3 for colour, 1 for the smiley
 MAKE_SEED = RUN.make_seed
 
-# The signal frame runs from dark blue (0) to white (1), like the figures.
+# The signal frame runs from white (0) to dark blue (1), like the figures.
 SIGNAL_DARK = np.array([8, 48, 107], dtype=np.float32)
 SIGNAL_LIGHT = np.array([247, 251, 255], dtype=np.float32)
 
@@ -113,7 +113,7 @@ class Simulation:
         if GRADED == 1:  # the smiley is grey
             picture = np.repeat(picture, 3, axis=1)
         signal = state[0, :, -1].clamp(0, 1).cpu().numpy()[:, None]
-        signal_colour = (SIGNAL_DARK + signal * (SIGNAL_LIGHT - SIGNAL_DARK))
+        signal_colour = (SIGNAL_LIGHT + signal * (SIGNAL_DARK - SIGNAL_LIGHT))
         return {
             "grid": GRID,
             "picture": encode_image(picture * 255),

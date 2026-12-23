@@ -54,7 +54,7 @@ def plot_history(history, path):
 
 def draw_states(graph, target, columns, path):
     """Top: the picture of each state. Bottom: every cell's signal, i.e. the
-    probability that its messages get through (dark = removed). `columns`
+    probability that its messages are removed (dark = silent). `columns`
     is a list of (title, state) with state of shape (1, nodes, channels)."""
     graded = target.shape[-1]
 
@@ -70,7 +70,7 @@ def draw_states(graph, target, columns, path):
                             vmax=1)
         axes[0, col].set_title(f"{title}\nloss {loss:.4f}", fontsize=9)
         axes[1, col].imshow(signal.reshape(graph.grid, graph.grid).cpu(),
-                            cmap="Blues_r", vmin=0, vmax=1)
+                            cmap="Blues", vmin=0, vmax=1)
         axes[1, col].set_title(f"mean signal {signal.mean():.2f}", fontsize=9)
     for ax in axes.ravel():
         ax.set_xticks([])
