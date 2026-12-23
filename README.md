@@ -6,16 +6,26 @@ For explanation and demonstration, visit jackdiorio.com/research/signal-nca
 
 1. Install dependencies via `uv` or `venv`, sorry, no requirements.txt file yet
 
-2. Edit settings in `sandbox.py` and run with `python -u sandbox.py`. It will create a timestamped output in `models/`
+2. Edit the settings in a model's `train.py` and run it, for example
+   `python -u src/graph_isotropic/train.py`. It will create a timestamped
+   output in `models/`
 
-3. Run an experiment on some timestamped model dir by picking a script within `experiments/`
+3. Run an experiment on some model dir by picking a script within
+   `experiments/`, for example `python experiments/demo.py models/<run>`
 
-## Files
+## Layout
 
-- `Sandbox.py` is the main driver file to be run
-- `setup.py` holds important model definitions
-- `training.py` is the training loop
-- `runs.py` is a utility to be called by an experiment file
-- `plots.py` is a utility files which holds all plotting code
-- `infotheory.py` holds PID and Phi-ID information theory math. Used by some experiments
-- `lizard-target.png` is a target RGB image. To train the NCA on a different image, put it next to `sandbox.py` and edit the settings within `sandbox.py`
+- `src/<model>/` one folder per model: `model.py` and `train.py` (settings)
+  - `graph_isotropic/` the graph NCA with a signal channel
+- `src/registry.py` the list of models, so a saved run can be rebuilt
+- `src/common/` shared by all models
+  - `graph.py`, `target.py`, `damage.py`, `evaluate.py`
+  - `training.py` the training loop
+  - `train_run.py` start a run folder, train, draw the figures
+  - `runs.py` saves and reloads run folders
+  - `plots.py` all plotting code
+  - `infotheory.py` PID and Phi-ID information theory math
+- `experiments/` scripts that load a saved run and test it
+- `models/` saved runs (not committed)
+- `lizard-target.png` is a target RGB image. To train on a different image,
+  put it next to it and edit the settings in the model's `train.py`

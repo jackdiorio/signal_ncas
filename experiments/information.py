@@ -3,7 +3,7 @@ information.py -- EXPERIMENT: how much of what a cell does is redundant,
 unique or synergistic information?
 
 HOW IT IS USED
-    STEP 2 of the workflow, after sandbox.py has trained a model. Pass the
+    STEP 2 of the workflow, after a model has been trained. Pass the
     run folder it made:
 
         python experiments/information.py models/<YYYY-MM-DD_HH-MM-SS>
@@ -13,7 +13,7 @@ HOW IT IS USED
     the run folder, in experiments/. It does not change the run.
 
     It takes under a minute on a CPU with the default options. It does not
-    need a GPU. Run `python infotheory.py` once if you have changed the
+    need a GPU. Run `python src/common/infotheory.py` once if you have changed the
     maths; that checks the estimators against cases with known answers.
 
     Options (all optional; --help lists them)
@@ -29,7 +29,7 @@ WHAT IT MEASURES
     Following Masumori et al. 2026 ("Structured Fluctuations and the
     Information Dynamics of Self-Maintenance in Growing Neural Cellular
     Automata"), two decompositions, both in bits. The maths and its
-    guarantees are in infotheory.py; the short version of each is here.
+    guarantees are in src/common/infotheory.py; the short version of each is here.
 
     1. PID: where does a cell's next change come from?
        For each picture / hidden channel c of a cell, two sources
@@ -138,11 +138,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 
-# The shared code (setup.py, runs.py, infotheory.py) is one folder up.
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import infotheory
-import runs
-import setup
+# The shared code is in src/.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from common import infotheory, runs
+from common.damage import damage
+from common.evaluate import fork_rng
 
 # ----------------------------------------------------------------------
 # The command line, and the model it points to
@@ -258,7 +258,7 @@ def make_spy(perceive):
     return spy
 
 
-with torch.no_grad(), setup.fork_rng(GRAPH.device):
+with torch.no_grad(), fork_rng(GRAPH.device):
     torch.manual_seed(DICE_SEED)
 
     # Grow the picture.
@@ -274,7 +274,7 @@ with torch.no_grad(), setup.fork_rng(GRAPH.device):
 
     if ARGS.phase == "regen":
         radius = PARAMS["validation"]["regen_radius"]
-        state = setup.damage(GRAPH, state, radius, radius)
+        state = damage(GRAPH, state, radius, radius)
 
     # Record. The spy is only fitted for these steps and always removed.
     states.append(state.cpu())

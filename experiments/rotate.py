@@ -2,7 +2,7 @@
 rotate.py -- EXPERIMENT: does the grown picture turn when the seed turns?
 
 HOW IT IS USED
-    STEP 2 of the workflow, after sandbox.py has trained a model. Pass the
+    STEP 2 of the workflow, after a model has been trained. Pass the
     run folder it made:
 
         python experiments/rotate.py models/<YYYY-MM-DD_HH-MM-SS>
@@ -37,11 +37,12 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import torch
 
-# The shared code (setup.py, runs.py, plots.py) is one folder up from here.
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import plots  # also switches matplotlib to saving files only
-import runs
-import setup
+# The shared code is in src/.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from common import plots  # also switches matplotlib to saving files
+from common import runs
+from common.evaluate import fork_rng, picture_loss
+from common.target import make_seed
 
 # ----------------------------------------------------------------------
 # The command line, and the model it points to
@@ -112,9 +113,9 @@ grown = {}  # name -> state of every rollout, shape (batch, nodes, channels)
 with torch.no_grad():
     for name in names:
         points = move_points(PARAMS["seed"]["points"], SYMMETRIES[name])
-        seed = setup.make_seed(RUN.graph, PARAMS["model"]["channels"],
+        seed = make_seed(RUN.graph, PARAMS["model"]["channels"],
                                PARAMS["seed"]["signal"], points, ARGS.batch)
-        with setup.fork_rng(RUN.graph.device):
+        with fork_rng(RUN.graph.device):
             torch.manual_seed(DICE_SEED)  # same dice for every orientation
             state, _, _ = RUN.model.rollout(RUN.graph, seed, GROW_STEPS)
         grown[name] = state
@@ -131,7 +132,7 @@ print(f"{'seed':<28}{'loss vs its own':>16}{'loss vs upright':>17}"
 all_correct = True
 for name in names:
     # Loss of this grown picture against each orientation of the target
-    losses = {other: setup.picture_loss(grown[name], targets[other]
+    losses = {other: picture_loss(grown[name], targets[other]
                                         ).mean().item() for other in names}
     closest = min(losses, key=losses.get)
     all_correct = all_correct and closest == name

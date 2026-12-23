@@ -2,7 +2,7 @@
 demo.py -- EXPERIMENT: watch a trained signal NCA grow, and hurt it.
 
 HOW IT IS USED
-    STEP 2 of the workflow, after sandbox.py has trained a model. Pass the
+    STEP 2 of the workflow, after a model has been trained. Pass the
     run folder it made:
 
         pip install flask
@@ -10,7 +10,7 @@ HOW IT IS USED
         then open http://127.0.0.1:5000
 
     The settings come from the run's params.json, so there is nothing to
-    copy from sandbox.py. Options: --port, --speed.
+    copy from a model's train.py. Options: --port, --speed.
 
 Like the demo of Growing NCAs, but the model runs here in Python and the
 browser only shows the pictures. Two frames are shown: the picture the cells
@@ -30,10 +30,11 @@ import numpy as np
 import torch
 from flask import Flask, jsonify, request
 
-# The shared code (setup.py, runs.py) is one folder up from here.
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import runs
-import setup
+# The shared code is in src/.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from common import runs
+from common.damage import damage as wipe_disc
+from common.evaluate import picture_loss
 
 # ----------------------------------------------------------------------
 # The command line, and the model it points to
@@ -82,7 +83,7 @@ class Simulation:
         """Wipe a disc of cells out of the state."""
         row, col = row % GRID, col % GRID
         with self.lock:
-            self.state = setup.damage(GRAPH, self.state, radius, radius,
+            self.state = wipe_disc(GRAPH, self.state, radius, radius,
                                       centre=(row, col))
 
     @torch.no_grad()
@@ -106,7 +107,7 @@ class Simulation:
         with self.lock:
             state = self.state.clone()
             steps, share = self.steps, self.message_share
-        loss = setup.picture_loss(state, TARGET).item()
+        loss = picture_loss(state, TARGET).item()
 
         picture = state[0, :, :GRADED].clamp(0, 1).cpu().numpy()
         if GRADED == 1:  # the smiley is grey
