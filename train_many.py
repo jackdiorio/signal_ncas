@@ -1,0 +1,23 @@
+"""Train several Sobel models, one after another."""
+import copy
+import sys
+
+sys.path.insert(0, "src")
+
+from sobel import train as sobel_train
+
+# Each entry lists only the model switches that differ from train.py
+RUNS = [
+    dict(alive_mask=True,  sparsity=True),
+    dict(alive_mask=False, sparsity=True),
+    dict(alive_mask=True,  sparsity=False),
+    dict(alive_mask=False, sparsity=False),
+]
+
+for switches in RUNS:
+    # Start from a fresh copy of the settings every time
+    settings = copy.deepcopy(sobel_train.PARAMS)
+    settings["model"].update(switches)
+
+    print("starting run with", switches, flush=True)
+    sobel_train.train(settings, sobel_train.IMAGE_PATH, sobel_train.DEVICE)
