@@ -29,8 +29,8 @@ PARAMS.JSON
     graph        grid
     model        channels, hidden, update_prob
     seed         signal, points
-    signal_means "removed": the signal is the chance a message is removed.
-                 Runs without this entry are older and are converted
+    signal_means only in runs trained while the signal was flipped
+                 ("removed": 1 meant silent). Such runs are converted
                  while loading (see load_run)
     training     the training settings (see the model's train.py)
     validation   the validation settings (see the model's train.py)
@@ -127,7 +127,6 @@ def start_run(params, image_path, device, models=MODELS):
     # Go through JSON once, so that what is trained now is exactly what a
     # later load_run() will read back (a tuple comes back as a list, say).
     params = json.loads(json.dumps(params))
-    params["signal_means"] = "removed"
 
     if params["target"]["name"] == "image":
         copy = "target" + Path(image_path).suffix
@@ -147,17 +146,21 @@ def load_run(path, device=None):
     `path` is a run folder, or just its name if it is inside models/."""
     folder = find_run_folder(path)
     params = json.loads((folder / PARAMS_FILE).read_text())
-    old = "signal_means" not in params
-    if old:  # trained when 1 meant "open": turn its settings round
-        params["signal_means"] = "removed"
+
+    # For a short while 1 meant "silent". Turn the settings of those runs
+    # back round, so that 1 means "talking" again.
+    flipped = params.get("signal_means") == "removed"
+    if flipped:
+        del params["signal_means"]
         params["seed"]["signal"] = 1 - params["seed"]["signal"]
+
     run = Run(folder, params, device or default_device())
 
     weights = torch.load(folder / MODEL_FILE, map_location=run.device,
                          weights_only=True)
-    if old:
+    if flipped:
         _flip_signal(weights, params["model"]["channels"])
-        print("note: this run is from before the signal was flipped; "
+        print("note: this run was trained with the signal flipped; "
               "converted while loading (its files are unchanged)")
     run.model.load_state_dict(weights)
     run.model.eval()
@@ -165,8 +168,8 @@ def load_run(path, device=None):
 
 
 def _flip_signal(weights, channels):
-    """Rewrite the weights of a model trained with signal = chance to ARRIVE,
-    so that it behaves the same with signal = chance to be REMOVED."""
+    """Rewrite the weights of a model trained with signal = chance to be
+    REMOVED, so that it behaves the same with signal = chance to ARRIVE."""
     # Input side. The old network multiplied its own signal s by a column w.
     # Now s = 1 - new_signal, and w * s = w - w * new_signal.
     own_signal = channels - 1

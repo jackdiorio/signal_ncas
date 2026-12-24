@@ -12,10 +12,9 @@ from common.graph import wrap
 # ----------------------------------------------------------------------
 
 def damage(graph, state, min_radius, max_radius, centre=None):
-    """Wipe a disc out of every sample: all channels of the cells in it are
-    set to 0, except the signal, which is set to 1 so that a wiped cell is
-    silent. Nothing is done to make it speak again: whatever the model does
-    about it, it has to have learned.
+    """Wipe a disc out of every sample: all channels of the cells in it,
+    the signal included, are set to 0. Nothing is done to make a wiped cell
+    speak: whatever the model does about it, it has to have learned.
 
     The radius of each disc is random between min_radius and max_radius
     (in cells), and so is its centre, unless `centre` = (i, j) is given.
@@ -34,6 +33,4 @@ def damage(graph, state, min_radius, max_radius, centre=None):
     distance_squared = (wrap(row[None] - centre_row, grid) ** 2
                         + wrap(col[None] - centre_col, grid) ** 2)  # (B, N)
     wiped = (distance_squared <= radius ** 2).float()
-    hurt = state * (1 - wiped)[..., None]
-    hurt[..., -1] = hurt[..., -1] + wiped  # 0 + 1 in wiped cells: silent
-    return hurt
+    return state * (1 - wiped)[..., None]

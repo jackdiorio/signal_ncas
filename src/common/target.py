@@ -71,16 +71,16 @@ def load_target(graph, name, image_path, background):
 
 def make_seed(graph, channels, signal, points, batch):
     """The starting state, shape (batch, nodes, channels): every cell is
-    zero except the seed points, and every cell has the signal `signal`: the
-    probability that its messages are removed.
+    zero except the seed points, and every cell has the signal `signal` (so
+    edges start with that survival probability).
 
       points  a list of ((row offset, column offset), (red, green, blue)).
               The offsets are counted from the middle cell. A seed cell has
               its colour in the first three channels and 1 in its other
               channels. The colours let the cells tell the points apart.
 
-    Keep `signal` a little above 0: at exactly 0 the sigmoid is flat, so
-    the signal could not learn to rise."""
+    Keep `signal` a little below 1: at exactly 1 the sigmoid is flat, so
+    the signal could not learn to drop."""
     middle = graph.grid // 2
     state = torch.zeros(batch, graph.num_nodes, channels,
                         device=graph.device)
