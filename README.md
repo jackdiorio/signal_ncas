@@ -18,7 +18,8 @@ For explanation and demonstration, visit jackdiorio.com/research/signal-nca
 - `src/<model>/` one folder per model: `model.py` and `train.py` (settings)
   - `graph_isotropic/` the graph NCA with a signal channel
   - `sobel/` the canonical Growing NCA (lattice, Sobel filters), with
-    `ALIVE_MASK` and `SPARSITY` switches in its `train.py`. Its runs are
+    `ALIVE_MASK`, `SPARSITY` and `ONE_MEANS_TALKING` switches in its
+    `train.py`. Its runs are
     loaded with `sobel/saving.py`; the scripts in `experiments/` are for
     the graph model only
 - `src/registry.py` the list of models, so a saved run can be rebuilt

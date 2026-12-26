@@ -19,21 +19,17 @@ One time step, as in the paper
      within 3x3) are set to zero.
 
 What the sparsity channel adds
-  The last channel of a cell controls the messages it SENDS. It is an ordinary
-  hidden channel (updated like the others, never clipped), and is turned into
-  a probability of arriving only when the dice are rolled:
+  The last channel of a cell (its "signal") sets how likely its neighbours are
+  to receive its messages. Every (receiver, neighbour) connection rolls its
+  own die, and if the message is dropped, that entry of the Sobel filters is
+  zero for all channels. This removes an outgoing edge of the graph.
 
-      channel 0 -> 98% arrive      1 -> 50%      2 -> 2%
+  By default 0 = talking and 1 = silent, so every cell starts fully connected.
+  `one_means_talking` turns this around.
 
-  Every (receiver, neighbour) connection rolls its own die. When a message is
-  lost, the receiver does not convolve over that neighbour: the filters see
-  "neighbour - own value = 0" there. Sobel weights add up to zero, so with
-  every message arriving this is exactly the ordinary filter. Beyond the
-  border of the grid there is no sender, so those zeros are always read.
-
-  A fresh cell (channel 0) talks, so an untrained model behaves like the
-  paper's. An empty cell sends zeros, as in the paper. With `mute_empty` on, a
-  lost message from an all-zero cell is read as "no difference" instead.
+  As in the paper's code, the state itself is never clipped. The signal is
+  clipped to 0..1 only where it is read as a probability. Otherwise it is
+  perceived and updated like every other channel.
 
   With `sparsity` off this file is the paper's model and nothing else.
 """
@@ -74,15 +70,12 @@ def neighbour_values(state):
     return torch.stack(shifted, dim=1)
 
 
-# Sets the three points of the read-out: 0 -> 98%, 1 -> 50%, 2 -> 2%. A cell
-# can close a connection without leaving the -2..2 range that the overflow
-# penalty (train.py) allows.
-OPEN_LOGIT = 3.9
-
-
-def arrival_probability(channel):
-    """The chance that a message arrives, given its sender's last channel."""
-    return torch.sigmoid(OPEN_LOGIT * (1.0 - channel))
+def clip_to_probability(signal):
+    """Clip to 0..1. The same as signal.clamp(0, 1), except that 0 and 1
+    themselves count as inside. Some PyTorch versions give a value exactly on
+    the edge no gradient, and every cell starts at exactly 0."""
+    outside = (signal < 0) | (signal > 1)
+    return torch.where(outside, signal.detach().clamp(0, 1), signal)
 
 
 def living_cells(state):
@@ -98,24 +91,19 @@ class SobelCA(nn.Module):
       fire_rate   chance that a cell updates at a given step (0.5)
       alive_mask  set cells far from any living cell to zero
       sparsity    use the last channel to switch messages off
-      mute_empty  with sparsity: never read an all-zero (dead or damaged) cell
-      dropped     what the filters see where a message was lost:
-                    "center"  the receiver's own value (no difference)
-                    "zero"    a zero, the same as an empty cell
+      one_means_talking  what the signal means:
+                    False  0 = talking, 1 = silent
+                    True   0 = silent, 1 = talking
     """
 
     def __init__(self, channels, hidden, fire_rate, alive_mask, sparsity,
-                 dropped="center", mute_empty=False):
+                 one_means_talking=False):
         super().__init__()
-        if dropped not in ("center", "zero"):
-            raise ValueError(f"dropped must be 'center' or 'zero', "
-                             f"not {dropped!r}")
         self.channels = channels
         self.fire_rate = fire_rate
         self.alive_mask = alive_mask
         self.sparsity = sparsity
-        self.dropped = dropped
-        self.mute_empty = mute_empty
+        self.one_means_talking = one_means_talking
 
         # Input: own state, Sobel x and Sobel y of every channel
         self.hidden_layer = nn.Conv2d(3 * channels, hidden, 1)
@@ -127,24 +115,24 @@ class SobelCA(nn.Module):
         nn.init.zeros_(self.output_layer.weight)
         nn.init.zeros_(self.output_layer.bias)
 
+    def talking_probability(self, state):
+        """The chance that a neighbour receives a cell's message, for every
+        cell: (batch, 1, height, width). Without sparsity it is always 1."""
+        if not self.sparsity:
+            return torch.ones_like(state[:, -1:])
+        signal = clip_to_probability(state[:, -1:])
+        return signal if self.one_means_talking else 1.0 - signal
+
     def roll_messages(self, state):
         """One die per (receiver, neighbour). Returns `keep` of shape
-        (batch, 8, height, width): 1 if the message arrived, else 0. Forward
-        it is exactly 0 or 1, backward the gradient goes to the sender's
-        sparsity channel (straight-through)."""
-        arrives = arrival_probability(state[:, -1:])   # per sender
-        probability = neighbour_values(arrives)[:, :, 0]
+        (batch, 8, height, width): 1 if the message arrived, else 0."""
+        # What counts is the signal of the SENDER, which is the neighbour
+        probability = neighbour_values(self.talking_probability(state))[:, :, 0]
         hard = (torch.rand_like(probability) < probability).float()
-        keep = hard + (probability - probability.detach())
-        if self.mute_empty:
-            has_state = (state != 0).any(dim=1, keepdim=True).float()
-            keep = keep * neighbour_values(has_state)[:, :, 0]
 
-        # Beyond the border there is no sender: those zeros are always read,
-        # like the 'SAME' padding of the paper
-        inside_grid = torch.ones_like(state[:, :1])
-        beyond_border = 1.0 - neighbour_values(inside_grid)[:, :, 0]
-        return keep + beyond_border
+        # A coin flip has no gradient. Going forward this is exactly 0 or 1;
+        # going backward it acts as the probability (as in the graph model).
+        return hard + (probability - probability.detach())
 
     def perceive(self, state, keep=None, angle=0.0):
         """(batch, 3 * channels, height, width): own state, x gradient and
@@ -162,20 +150,19 @@ class SobelCA(nn.Module):
             weights = torch.stack(
                 [filters[:, dr + 1, dc + 1] for dr, dc in NEIGHBOURS], dim=1)
             neighbours = neighbour_values(state)            # (B, 8, C, H, W)
-            arrived = keep[:, :, None]                      # (B, 8, 1, H, W)
-            if self.dropped == "center":
-                # A lost neighbour contributes (own - own) = 0
-                seen = (neighbours - state[:, None]) * arrived
-            else:
-                seen = neighbours * arrived
+            # A dropped message leaves a zero in the filter
+            seen = neighbours * keep[:, :, None]
             gradients = torch.einsum("fn,bnchw->fbchw", weights, seen)
 
         return torch.cat([state, gradients[0], gradients[1]], dim=1)
 
     def step(self, state, angle=0.0):
-        """One time step. Returns (state, used, possible): per sample, the
-        messages that arrived and the messages that could have. Only messages
-        from a living cell to a living cell that updated are counted."""
+        """One time step. Returns (state, talking, living_talking), one number
+        per sample for each of the last two:
+          talking         mean chance of a message getting through, over all
+                          cells. Training puts a price on this.
+          living_talking  the same over living cells only. Just for the plots,
+                          where empty space would swamp the average."""
         alive_before = living_cells(state)
 
         keep = self.roll_messages(state) if self.sparsity else None
@@ -189,21 +176,22 @@ class SobelCA(nn.Module):
             life = alive_before & living_cells(new_state)
             new_state = new_state * life.float()
 
-        # Count the messages between living cells only, so that the empty
-        # space around the organism does not swamp the share. The same rule
-        # is used whether alive_mask is on or off.
-        senders = neighbour_values(alive_before.float())[:, :, 0]
-        possible = senders * (updating * alive_before)       # (B, 8, H, W)
-        used = possible if keep is None else possible * keep
-        return new_state, used.sum(dim=(1, 2, 3)), possible.sum(dim=(1, 2, 3))
+        probability = self.talking_probability(state)
+        living = alive_before.float()
+        talking = probability.mean(dim=(1, 2, 3))
+        living_talking = ((probability * living).sum(dim=(1, 2, 3))
+                          / living.sum(dim=(1, 2, 3)).clamp(min=1))
+        return new_state, talking, living_talking
 
     def rollout(self, state, steps, angle=0.0, on_step=None):
-        """Run `steps` steps. Returns (state, used, possible), summed over
-        the rollout. on_step(state), if given, is called after every step."""
-        used = possible = 0
+        """Run `steps` steps. Returns (state, talking, living_talking), the
+        last two averaged over the rollout (see step). on_step(state), if
+        given, is called after every step."""
+        talking = living_talking = 0
         for _ in range(steps):
-            state, u, p = self.step(state, angle)
-            used, possible = used + u, possible + p
+            state, now, now_living = self.step(state, angle)
+            talking = talking + now / steps
+            living_talking = living_talking + now_living / steps
             if on_step is not None:
                 on_step(state)
-        return state, used, possible
+        return state, talking, living_talking

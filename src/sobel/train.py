@@ -34,15 +34,13 @@ from sobel.model import SobelCA
 # Switches
 ALIVE_MASK = True  # the paper's living-cell mask
 SPARSITY = True  # the last channel switches neighbour connections off
-DROPPED = "center"  # or "zero", see model.py. Only matters with SPARSITY
-MUTE_EMPTY = False  # never read dead or damaged cells (needs SPARSITY)
-# Loss cost of the share of messages used (ours). In small test runs 0.001
-# trained, while 0.003 and 0.01 often blew up.
+# What the signal means. False: 0 = talking, 1 = silent.
+#                       True:  0 = silent,  1 = talking.
+ONE_MEANS_TALKING = False
+# Loss cost of talking (ours): this times the mean chance, over all cells and
+# steps, that a message gets through. It is the only term added to the loss.
 MESSAGE_WEIGHT = 0.001
 RAMP_ITERATIONS = 1500  # the message cost grows from 0 over these
-# Loss cost of values straying outside -2..2 (ours). It only acts in
-# training, and makes blow-ups rarer. 0 = off.
-OVERFLOW_WEIGHT = 1.0
 
 # "growing", "persistent" or "regenerating", as in the paper
 EXPERIMENT = "regenerating"
@@ -85,54 +83,45 @@ DEVICE = runs.default_device()
 @torch.no_grad()
 def validate(model, target, seed, settings):
     """Grow from the seed, then damage and heal. Returns (loss when grown,
-    loss after healing, share of messages used while growing)."""
+    loss after healing, talking, living_talking). The last two are measured
+    while growing, see SobelCA.step."""
     # fork_rng: the fixed dice used here leave training's dice untouched
     with torch.random.fork_rng():
         torch.manual_seed(VALIDATION_SEED)
         state = seed.repeat(VALIDATION_BATCH, 1, 1, 1)
-        state, used, possible = model.rollout(state, VALIDATION_STEPS)
+        state, talking, living = model.rollout(state, VALIDATION_STEPS)
         grown = data.picture_loss(state, target).mean().item()
-        share = (used.sum() / possible.sum().clamp(min=1)).item()
 
         state = data.damage(state)
         state, _, _ = model.rollout(state, HEALING_STEPS)
         healed = data.picture_loss(state, target).mean().item()
-    return grown, healed, share
+    return grown, healed, talking.mean().item(), living.mean().item()
 
 
 def backward_in_chunks(model, target, state, steps, message_cost, settings):
     """Run the batch a piece at a time and add up the gradients.
 
-    Returns (final states, picture error, message share), or None as soon
+    Returns (final states, picture error, living_talking), or None as soon
     as a piece blows up."""
-    finals, picture_total, share_total = [], 0.0, 0.0
+    finals, picture_total, living_total = [], 0.0, 0.0
 
     for chunk in state.split(settings["chunk_size"]):
         # How much of the whole batch this piece is
         portion = len(chunk) / len(state)
 
-        # Note how far outside -2..2 the values stray, after every step
-        overflows = []
-
-        def measure_overflow(now):
-            overflows.append((now - now.clamp(-2, 2)).abs().mean())
-
-        chunk, used, possible = model.rollout(chunk, steps,
-                                              on_step=measure_overflow)
+        chunk, talking, living = model.rollout(chunk, steps)
 
         picture = data.picture_loss(chunk, target).mean()
-        share = (used / possible.clamp(min=1)).mean()
-        loss = (picture + message_cost * share
-                + settings["overflow_weight"] * torch.stack(overflows).mean())
+        loss = picture + message_cost * talking.mean()
         if not torch.isfinite(loss):
             return None
 
         (loss * portion).backward()
         finals.append(chunk.detach())
         picture_total += picture.item() * portion
-        share_total += share.item() * portion
+        living_total += living.mean().item() * portion
 
-    return torch.cat(finals), picture_total, share_total
+    return torch.cat(finals), picture_total, living_total
 
 
 def train(params, image_path, device, models=runs.MODELS):
@@ -146,8 +135,7 @@ def train(params, image_path, device, models=runs.MODELS):
     model = SobelCA(**params["model"]).to(device)
     target = data.load_target(image_path, **params["target"]).to(device)
     height, width = target.shape[1:]
-    seed = data.make_seed(1, model.channels, height, width, device,
-                          model.sparsity)
+    seed = data.make_seed(1, height, width, device, model)
 
     use_pool = settings["experiment"] != "growing"
     damage_count = (settings["damage_count"]
@@ -181,7 +169,7 @@ def train(params, image_path, device, models=runs.MODELS):
             state = seed.repeat(settings["batch_size"], 1, 1, 1)
 
         # 2. Run the automaton for a random number of steps, and collect the
-        #    gradient of: picture error + price of the messages + overflow
+        #    gradient of: picture error + price of the messages
         steps = int(np.random.randint(settings["min_steps"],
                                       settings["max_steps"] + 1))
         ramp = min(1.0, it / max(settings["ramp_iterations"], 1))
@@ -203,7 +191,7 @@ def train(params, image_path, device, models=runs.MODELS):
                 break
             continue
         blow_ups_in_a_row = 0
-        state, picture, share = result
+        state, picture, living = result
 
         # 3. Update, with each parameter's gradient scaled to length 1
         for p in model.parameters():
@@ -216,19 +204,20 @@ def train(params, image_path, device, models=runs.MODELS):
             pool[picked] = state
 
         history["loss"].append(picture)
-        history["share"].append(share)
+        history["share"].append(living)
 
         # 5. Validate, and keep the best weights
         if (it + 1) % settings["save_every"] != 0 \
                 and it + 1 != settings["iterations"]:
             continue
-        grown, healed, val_share = validate(model, target, seed, settings)
-        score = grown + healed + message_weight * val_share
+        grown, healed, talking, living = validate(model, target, seed,
+                                                  settings)
+        score = grown + healed + message_weight * talking
         history["validation"].append(dict(iteration=it + 1, loss=grown,
                                           healed_loss=healed,
-                                          share=val_share))
+                                          talking=talking, share=living))
         print(f"iteration {it + 1}: loss {grown:.5f}, healed loss "
-              f"{healed:.5f}, message share {val_share:.3f}", flush=True)
+              f"{healed:.5f}, living cells talking {living:.3f}", flush=True)
         # A checkpoint only counts once damage and the full message cost are
         # both part of training (or at the very end of a short run)
         settled = it + 1 >= max(settings["damage_start"],
@@ -248,6 +237,7 @@ def train(params, image_path, device, models=runs.MODELS):
                                          weights_only=True))
     figures.plot_history(history, folder / "training.png")
     figures.plot_growth_and_healing(model, target, seed, folder / "growth.png")
+    figures.save_growth_gif(model, seed, folder / "growth_and_stability.gif")
     print(f"Done. Run saved in {folder}")
     return folder
 
@@ -256,13 +246,12 @@ PARAMS = dict(
     architecture="sobel",
     target=dict(size=TARGET_SIZE, padding=TARGET_PADDING),
     model=dict(channels=CHANNELS, hidden=HIDDEN, fire_rate=FIRE_RATE,
-               alive_mask=ALIVE_MASK, sparsity=SPARSITY, dropped=DROPPED,
-               mute_empty=MUTE_EMPTY),
+               alive_mask=ALIVE_MASK, sparsity=SPARSITY,
+               one_means_talking=ONE_MEANS_TALKING),
     training=dict(experiment=EXPERIMENT, iterations=ITERATIONS,
                   batch_size=BATCH_SIZE, chunk_size=CHUNK_SIZE,
                   pool_size=POOL_SIZE, seed_count=SEED_COUNT,
                   damage_count=DAMAGE_COUNT, damage_start=DAMAGE_START,
-                  overflow_weight=OVERFLOW_WEIGHT,
                   max_blow_ups=MAX_BLOW_UPS, min_steps=MIN_STEPS,
                   max_steps=MAX_STEPS, learning_rate=LEARNING_RATE,
                   message_weight=MESSAGE_WEIGHT,

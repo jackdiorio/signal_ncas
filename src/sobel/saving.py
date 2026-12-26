@@ -7,7 +7,7 @@ A RUN FOLDER
         target.png    a copy of the target picture
         model.pt      the latest weights
         history.json  loss and message share at every iteration
-        *.png         figures
+        *.png, *.gif  figures
 
 To use a trained model, for example in an experiment:
     model, target, params = load("models/<run folder>")
