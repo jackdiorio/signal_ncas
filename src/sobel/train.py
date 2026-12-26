@@ -35,7 +35,7 @@ from sobel.model import SobelCA
 ALIVE_MASK = True  # the paper's living-cell mask
 SPARSITY = True  # the last channel switches neighbour connections off
 DROPPED = "center"  # or "zero", see model.py. Only matters with SPARSITY
-MUTE_EMPTY = True  # dead and damaged cells are silent (needs SPARSITY)
+MUTE_EMPTY = False  # never read dead or damaged cells (needs SPARSITY)
 # Loss cost of the share of messages used (ours). In small test runs 0.001
 # trained, while 0.003 and 0.01 often blew up.
 MESSAGE_WEIGHT = 0.001

@@ -19,21 +19,21 @@ One time step, as in the paper
      within 3x3) are set to zero.
 
 What the sparsity channel adds
-  The last channel of a cell is the probability that a message it SENDS is
-  switched off: 0 = everything arrives, 1 = nothing does. Every (receiver,
-  neighbour) connection rolls its own die. When the message is lost, the receiver does not convolve over that neighbour: the
-  filters see "neighbour - own value = 0" there. Sobel weights add up to
-  zero, so with every message arriving this is exactly the ordinary filter.
+  The last channel of a cell controls the messages it SENDS. It is an ordinary
+  hidden channel (updated like the others, never clipped), and is turned into
+  a probability of arriving only when the dice are rolled:
 
-  Because 0 means open, a fresh cell talks, and an untrained model behaves
-  like the paper's. (The other way round, where 0 means silent, does not
-  train: new cells never learn to speak.) With `mute_empty` on (the
-  default), a cell that is all zeros (dead, or wiped by damage) sends nothing
-  until it updates. With it off, its neighbours see the zeros, as in the
-  paper.
+      channel 0 -> 98% arrive      1 -> 50%      2 -> 2%
 
-  The channel is otherwise perceived and updated like every other one,
-  except that it is kept between 0 and 1.
+  Every (receiver, neighbour) connection rolls its own die. When a message is
+  lost, the receiver does not convolve over that neighbour: the filters see
+  "neighbour - own value = 0" there. Sobel weights add up to zero, so with
+  every message arriving this is exactly the ordinary filter. Beyond the
+  border of the grid there is no sender, so those zeros are always read.
+
+  A fresh cell (channel 0) talks, so an untrained model behaves like the
+  paper's. An empty cell sends zeros, as in the paper. With `mute_empty` on, a
+  lost message from an all-zero cell is read as "no difference" instead.
 
   With `sparsity` off this file is the paper's model and nothing else.
 """
@@ -74,10 +74,15 @@ def neighbour_values(state):
     return torch.stack(shifted, dim=1)
 
 
-def clamp_keeping_gradient(value):
-    """Clip to 0..1 going forward, but let the gradient through as if nothing
-    was clipped, so a value stuck at 0 or 1 can still learn to move."""
-    return value + (value.clamp(0, 1) - value).detach()
+# Sets the three points of the read-out: 0 -> 98%, 1 -> 50%, 2 -> 2%. A cell
+# can close a connection without leaving the -2..2 range that the overflow
+# penalty (train.py) allows.
+OPEN_LOGIT = 3.9
+
+
+def arrival_probability(channel):
+    """The chance that a message arrives, given its sender's last channel."""
+    return torch.sigmoid(OPEN_LOGIT * (1.0 - channel))
 
 
 def living_cells(state):
@@ -93,14 +98,14 @@ class SobelCA(nn.Module):
       fire_rate   chance that a cell updates at a given step (0.5)
       alive_mask  set cells far from any living cell to zero
       sparsity    use the last channel to switch messages off
-      mute_empty  with sparsity: an all-zero (dead or damaged) cell is silent
+      mute_empty  with sparsity: never read an all-zero (dead or damaged) cell
       dropped     what the filters see where a message was lost:
                     "center"  the receiver's own value (no difference)
                     "zero"    a zero, the same as an empty cell
     """
 
     def __init__(self, channels, hidden, fire_rate, alive_mask, sparsity,
-                 dropped="center", mute_empty=True):
+                 dropped="center", mute_empty=False):
         super().__init__()
         if dropped not in ("center", "zero"):
             raise ValueError(f"dropped must be 'center' or 'zero', "
@@ -127,14 +132,19 @@ class SobelCA(nn.Module):
         (batch, 8, height, width): 1 if the message arrived, else 0. Forward
         it is exactly 0 or 1, backward the gradient goes to the sender's
         sparsity channel (straight-through)."""
-        arrives = 1.0 - state[:, -1:]                  # per sender
+        arrives = arrival_probability(state[:, -1:])   # per sender
         probability = neighbour_values(arrives)[:, :, 0]
         hard = (torch.rand_like(probability) < probability).float()
         keep = hard + (probability - probability.detach())
         if self.mute_empty:
             has_state = (state != 0).any(dim=1, keepdim=True).float()
             keep = keep * neighbour_values(has_state)[:, :, 0]
-        return keep
+
+        # Beyond the border there is no sender: those zeros are always read,
+        # like the 'SAME' padding of the paper
+        inside_grid = torch.ones_like(state[:, :1])
+        beyond_border = 1.0 - neighbour_values(inside_grid)[:, :, 0]
+        return keep + beyond_border
 
     def perceive(self, state, keep=None, angle=0.0):
         """(batch, 3 * channels, height, width): own state, x gradient and
@@ -174,10 +184,6 @@ class SobelCA(nn.Module):
 
         updating = (torch.rand_like(state[:, :1]) <= self.fire_rate).float()
         new_state = state + change * updating
-
-        if self.sparsity:  # the last channel is a probability
-            closed = clamp_keeping_gradient(new_state[:, -1:])
-            new_state = torch.cat([new_state[:, :-1], closed], dim=1)
 
         if self.alive_mask:
             life = alive_before & living_cells(new_state)

@@ -8,6 +8,7 @@ import matplotlib.pyplot as plt
 import torch
 
 from sobel import data
+from sobel.model import arrival_probability
 
 
 def plot_history(history, path):
@@ -53,7 +54,8 @@ def plot_growth_and_healing(model, target, seed, path, grow_steps=96):
         axes[0, column].imshow(data.to_rgb(frame)[0].permute(1, 2, 0).cpu())
         axes[0, column].set_title(title)
         if model.sparsity:
-            axes[1, column].imshow(frame[0, -1].cpu(), cmap="Blues",
+            closed = 1.0 - arrival_probability(frame[0, -1])
+            axes[1, column].imshow(closed.cpu(), cmap="Blues",
                                    vmin=0, vmax=1)
             axes[1, column].set_title("sparsity channel", fontsize=9)
     for ax in axes.ravel():

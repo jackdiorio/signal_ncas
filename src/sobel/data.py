@@ -24,7 +24,7 @@ def load_target(image_path, size, padding):
 def make_seed(batch, channels, height, width, device, sparsity):
     """Empty grids with one living cell in the middle: alpha and every hidden
     channel are 1, the colours are 0. The sparsity channel, if there is one,
-    is 0, so that the seed talks."""
+    is 0, so that the seed talks (98% of its messages arrive)."""
     state = torch.zeros(batch, channels, height, width, device=device)
     state[:, 3:, height // 2, width // 2] = 1.0
     if sparsity:
@@ -34,7 +34,7 @@ def make_seed(batch, channels, height, width, device, sparsity):
 
 def damage(state):
     """Wipe one random disc out of every sample. All channels become 0, so
-    with mute_empty on, the wiped cells are also mute. Position and
+    a wiped cell sends zeros (see model.py). Position and
     radius are drawn in coordinates that run from -1 to 1 over the grid."""
     batch, _, height, width = state.shape
     device = state.device
