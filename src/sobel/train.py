@@ -51,9 +51,9 @@ EXPERIMENT = "regenerating"
 ITERATIONS = 8000
 BATCH_SIZE = 16  # rollouts per update
 # The batch is pushed through in pieces of this size, and their gradients
-# are added up. Same update, half the memory. Lower it if the GPU runs out
-# of memory (8 needs about 6 GB).
-CHUNK_SIZE = 8
+# are added up. At BATCH_SIZE the whole batch goes through at once, which is
+# fastest (16 needs about 12 GB). Use 8 if the GPU runs out of memory.
+CHUNK_SIZE = 16
 POOL_SIZE = 2048
 SEED_COUNT = 2  # worst samples of each batch replaced by the seed
 DAMAGE_COUNT = 6  # best samples damaged per batch ("regenerating" only)
