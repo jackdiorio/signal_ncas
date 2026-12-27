@@ -80,7 +80,7 @@ def plot_growth_and_healing(model, target, seed, path, grow_steps=96):
     state = state.clone()
     state[:, :, state.shape[2] // 2:] = 0
     frames.append(("damaged", state))
-    for steps in (16, 48):
+    for steps in (16, 64):
         state, _, _ = model.rollout(state, steps)
         frames.append((f"+{steps} steps", state))
 
