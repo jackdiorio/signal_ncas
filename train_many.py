@@ -8,10 +8,14 @@ from sobel import train as sobel_train
 
 # Each entry lists only the model switches that differ from train.py
 RUNS = [
-    dict(alive_mask=True,  sparsity=True),
-    dict(alive_mask=False, sparsity=True),
-    dict(alive_mask=True,  sparsity=False),
-    dict(alive_mask=False, sparsity=False),
+    dict(model=dict(alive_mask=True, sparsity=True),
+         training=dict(message_weight=0.01)),
+    dict(model=dict(alive_mask=True, sparsity=True),
+        training=dict(message_weight=0.03)),
+    dict(model=dict(alive_mask=False, sparsity=True),
+        training=dict(message_weight=0.01)),
+    dict(model=dict(alive_mask=False, sparsity=True),
+        training=dict(message_weight=0.03)),
 ]
 
 for switches in RUNS:
