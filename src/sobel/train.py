@@ -216,8 +216,9 @@ def train(params, image_path, device, models=runs.MODELS):
         history["validation"].append(dict(iteration=it + 1, loss=grown,
                                           healed_loss=healed,
                                           talking=talking, share=living))
-        print(f"iteration {it + 1}: loss {grown:.5f}, healed loss "
-              f"{healed:.5f}, living cells talking {living:.3f}", flush=True)
+        print(f"iteration {it + 1}: validation loss {grown:.5f}, "
+              f"healing loss {healed:.5f}, "
+              f"message share of living cells {living:.3f}", flush=True)
         # A checkpoint only counts once damage and the full message cost are
         # both part of training (or at the very end of a short run)
         settled = it + 1 >= max(settings["damage_start"],
@@ -235,9 +236,7 @@ def train(params, image_path, device, models=runs.MODELS):
         model.load_state_dict(torch.load(folder / runs.MODEL_FILE,
                                          map_location=device,
                                          weights_only=True))
-    figures.plot_history(history, folder / "training.png")
-    figures.plot_growth_and_healing(model, target, seed, folder / "growth.png")
-    figures.save_growth_gif(model, seed, folder / "growth_and_stability.gif")
+    figures.draw_all(model, target, seed, history, folder)
     print(f"Done. Run saved in {folder}")
     return folder
 

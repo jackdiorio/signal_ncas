@@ -6,7 +6,7 @@ A RUN FOLDER
         params.json   every setting
         target.png    a copy of the target picture
         model.pt      the latest weights
-        history.json  loss and message share at every iteration
+        history.json  training loss at every iteration, and validation
         *.png, *.gif  figures
 
 To use a trained model, for example in an experiment:
