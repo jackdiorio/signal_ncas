@@ -114,4 +114,5 @@ PARAMS = dict(
     random_seed=RANDOM_SEED,
 )
 
-train_and_save(PARAMS, IMAGE_PATH, DEVICE)
+if __name__ == "__main__":
+    train_and_save(PARAMS, IMAGE_PATH, DEVICE)

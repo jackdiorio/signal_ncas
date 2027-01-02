@@ -20,7 +20,8 @@ For explanation and demonstration, visit jackdiorio.com/research/signal-nca
   - `sobel/` the canonical Growing NCA (lattice, Sobel filters), with
     `ALIVE_MASK`, `SPARSITY` and `ONE_MEANS_TALKING` switches in its
     `train.py`. Its runs are loaded with `sobel/saving.py`. In
-    `experiments/`, only `redraw_sobel.py` is for this model
+    `experiments/`, `redraw_sobel.py` is for this model, and
+    `message_cost_sweep.py` is for both
 - `src/registry.py` the list of models, so a saved run can be rebuilt
 - `src/common/` shared by all models
   - `graph.py`, `target.py`, `damage.py`, `evaluate.py`
